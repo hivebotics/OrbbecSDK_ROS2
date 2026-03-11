@@ -107,6 +107,8 @@ set(COMMON_LIBRARIES
     -lOrbbecSDK
     -L${ORBBEC_LIBS_DIR}
     Threads::Threads
+    OpenSSL::SSL
+    OpenSSL::Crypto
     -lrt
     -ldw
     yaml-cpp
