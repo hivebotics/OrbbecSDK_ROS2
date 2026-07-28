@@ -3651,7 +3651,9 @@ void OBCameraNode::onNewFrameCallback(const std::shared_ptr<ob::Frame> &frame,
   has_subscriber =
       has_subscriber || (metadata_publishers_.count(stream_index) &&
                          metadata_publishers_[stream_index]->get_subscription_count() > 0);
-  if (!has_subscriber) {
+  if (!has_subscriber &&
+      !shouldPublish(stream_name_[stream_index],
+                      image_publishers_[stream_index]->get_subscription_count())) {
     return;
   }
   std::shared_ptr<ob::VideoFrame> video_frame;
