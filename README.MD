@@ -313,6 +313,41 @@ ros2 service call /camera/get_sdk_version orbbec_camera_msgs/srv/GetString '{}'
 
 For more usage details, please refer to the official [OrbbecSDK ROS2 documentation](https://orbbec.github.io/OrbbecSDK_ROS2/en/source/camera_devices/4_application_guide/application_guide.html)
 
+## Stream Publish Modes
+
+By default each stream only publishes once something subscribes to it, and stops again once nobody's listening. This can be overridden per stream through a config file.
+
+```bash
+ros2 launch orbbec_camera gemini_330_series.launch.py mode_config_file:=/path/to/mode_config.yaml
+```
+
+If `mode_config_file` isn't passed, it falls back to the packaged default at `orbbec_camera/config/mode_config.yaml`, which ships with every stream set to passive so behavior is unchanged unless you edit it.
+
+Each stream in the yaml can be set to one of:
+
+- **passive** - only publishes once something subscribes, this is the driver default
+- **active** - always publishes at native rate regardless of subscribers
+- **adaptive** - publishes at a low `baseline_hz` while subscriber count is below `subscriber_threshold`, then jumps to native rate once that threshold is met or exceeded
+
+```yaml
+streams:
+  depth:
+    mode: passive
+  color:
+    mode: adaptive
+    baseline_hz: 2.0
+    subscriber_threshold: 2
+  accel:
+    mode: active
+```
+
+A few things worth knowing before editing it:
+
+- `depth` covers both `depth/image_raw` and `depth/points`, there's no separate key for the point cloud
+- `left_ir`, `right_ir`, `accel` and `gyro` are off by default and need their matching `enable_*` launch arg turned on before they'll show up at all
+- `ir`, `left_color` and `right_color` aren't wired into `gemini_330_series.launch.py`, setting these does nothing regardless of mode
+- for adaptive mode, `baseline_hz` only takes effect on native frames as they arrive, it doesn't run its own timer. Pick a value that divides evenly into the camera's native rate (15 -> 15, 7.5, 5, 3.75, 3 ...) or it'll quietly round down to the nearest rate it can actually hit
+
 ## Supported Devices
 
 Currently, the following devices are supported by the OrbbecSDK ROS2 Wrapper v2-main branch.  More devices support will be added in the near future. If you can not find your device in the table below, try the [main](https://github.com/orbbec/OrbbecSDK_ROS2)  branch.

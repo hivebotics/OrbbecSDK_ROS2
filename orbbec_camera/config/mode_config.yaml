@@ -1,0 +1,59 @@
+# orbbec_camera publish mode config
+# path passed in via mode_config_file:=<this file>
+#
+# available stream names, and which topic each one controls (under the camera namespace):
+#   color       -> color/image_raw (on by default)
+#   depth       -> depth/image_raw and depth/points, both gated off this one entry -
+#                  there's no separate key for the image vs the point cloud, one mode covers both
+#   left_ir     -> left_ir/image_raw (off by default, needs enable_left_ir:=true)
+#   right_ir    -> right_ir/image_raw (off by default, needs enable_right_ir:=true)
+#   accel       -> accel/sample (off by default, needs enable_accel:=true)
+#   gyro        -> gyro/sample, or gyro_accel/sample if enable_sync_output_accel_gyro is on
+#                  (off by default, needs enable_gyro:=true)
+#
+# listed in the driver's stream table but not wired up in gemini_330_series.launch.py for
+# this camera, setting these does nothing on gemini 335Le no matter what mode is picked:
+#   ir, left_color, right_color
+#
+# anything not listed here stays passive (default behavior, unchanged)
+#
+# passive - only publishes once something subscribes, driver default
+#   depth:
+#     mode: passive
+#
+# active - always publishes at native rate regardless of subscribers
+#   depth:
+#     mode: active
+#
+# adaptive - publishes at baseline_hz when subscriber count is below subscriber_threshold,
+#   switches to native rate once subscriber_threshold is met or exceeded
+#   color:
+#     mode: adaptive
+#     baseline_hz: 2.0
+#     subscriber_threshold: 2
+#
+# baseline_hz note: the rate limiter gates native frames as they arrive, it does not run
+# its own clock. actual rate comes out to native_rate / N for whatever integer N is needed
+# to clear the requested period, so pick a baseline_hz that divides evenly into the
+# camera's native rate (e.g. native 15 -> 15, 7.5, 5, 3.75, 3 ...) or it'll silently
+# round down to the nearest one it can hit.
+
+streams:
+  depth:
+    mode: passive
+  color:
+    mode: passive
+  left_color:
+    mode: passive
+  right_color:
+    mode: passive
+  ir:
+    mode: passive
+  left_ir:
+    mode: passive
+  right_ir:
+    mode: passive
+  accel:
+    mode: passive
+  gyro:
+    mode: passive

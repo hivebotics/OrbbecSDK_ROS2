@@ -23,6 +23,7 @@
 #include "orbbec_camera/utils.h"
 #include <filesystem>
 #include <fstream>
+#include <yaml-cpp/yaml.h>
 #include "diagnostic_msgs/msg/diagnostic_status.hpp"
 #include "libobsensor/hpp/Utils.hpp"
 
@@ -2042,6 +2043,9 @@ void OBCameraNode::getParameters() {
   setAndGetNodeParameter<int>(point_cloud_decimation_filter_factor_,
                               "point_cloud_decimation_filter_factor", 1);
   setAndGetNodeParameter<std::string>(point_cloud_qos_, "point_cloud_qos", "default");
+  setAndGetNodeParameter<std::string>(mode_config_file_, "mode_config_file",
+                                       "");
+  loadModeConfig();
   setAndGetNodeParameter<bool>(enable_d2c_viewer_, "enable_d2c_viewer", false);
   setAndGetNodeParameter<std::string>(disparity_to_depth_mode_, "disparity_to_depth_mode", "HW");
   setAndGetNodeParameter<std::string>(depth_filter_config_, "depth_filter_config", "");
@@ -2696,10 +2700,69 @@ void OBCameraNode::publishPointCloud(const std::shared_ptr<ob::FrameSet> &frame_
   }
 }
 
+void OBCameraNode::loadModeConfig() {
+  if (mode_config_file_.empty()) {
+    return;
+  }
+  if (!std::filesystem::exists(mode_config_file_)) {
+    RCLCPP_ERROR_STREAM(logger_,
+                         "mode_config_file not found: " << mode_config_file_);
+    return;
+  }
+  YAML::Node config = YAML::LoadFile(mode_config_file_);
+  if (!config["streams"]) {
+    return;
+  }
+  for (const auto &entry : config["streams"]) {
+    std::string name = entry.first.as<std::string>();
+    YAML::Node node = entry.second;
+    std::string mode_str = node["mode"] ? node["mode"].as<std::string>() : "passive";
+    StreamPublishConfig stream_config;
+    if (mode_str == "active") {
+      stream_config.mode = StreamPublishMode::Active;
+    } else if (mode_str == "adaptive") {
+      stream_config.mode = StreamPublishMode::Adaptive;
+      stream_config.baseline_hz = node["baseline_hz"] ? node["baseline_hz"].as<double>() : 0.0;
+      stream_config.subscriber_threshold =
+          node["subscriber_threshold"] ? node["subscriber_threshold"].as<int>() : 1;
+      last_adaptive_publish_time_[name] = std::chrono::steady_clock::now();
+    }
+    stream_publish_config_[name] = stream_config;
+  }
+}
+
+bool OBCameraNode::shouldPublish(const std::string &name, size_t subscriber_count) {
+  auto it = stream_publish_config_.find(name);
+  if (it == stream_publish_config_.end() || it->second.mode == StreamPublishMode::Passive) {
+    return subscriber_count > 0;
+  }
+
+  const auto &config = it->second;
+  if (config.mode == StreamPublishMode::Active) {
+    return true;
+  }
+
+  if (static_cast<int>(subscriber_count) >= config.subscriber_threshold) {
+    return true;
+  }
+  if (config.baseline_hz <= 0.0) {
+    return false;
+  }
+
+  auto now = std::chrono::steady_clock::now();
+  auto &last_publish = last_adaptive_publish_time_[name];
+  double elapsed = std::chrono::duration<double>(now - last_publish).count();
+  if (elapsed >= 1.0 / config.baseline_hz) {
+    last_publish = now;
+    return true;
+  }
+  return false;
+}
+
 void OBCameraNode::publishDepthPointCloud(const std::shared_ptr<ob::FrameSet> &frame_set) {
   (void)frame_set;
-  if (!depth_cloud_pub_ || depth_cloud_pub_->get_subscription_count() == 0 ||
-      !enable_point_cloud_) {
+  if (!depth_cloud_pub_ || !enable_point_cloud_ ||
+      !shouldPublish("depth", depth_cloud_pub_->get_subscription_count())) {
     return;
   }
   std::lock_guard<decltype(point_cloud_mutex_)> point_cloud_msg_lock(point_cloud_mutex_);
@@ -3487,7 +3550,9 @@ bool OBCameraNode::decodeColorFrameToBuffer(const std::shared_ptr<ob::Frame> &fr
     has_subscriber = true;
   }
 
-  if (!has_subscriber) {
+  if (!has_subscriber &&
+      !shouldPublish(stream_name_[stream_index],
+                     image_publishers_[stream_index]->get_subscription_count())) {
     return false;
   }
 
@@ -3586,7 +3651,9 @@ void OBCameraNode::onNewFrameCallback(const std::shared_ptr<ob::Frame> &frame,
   has_subscriber =
       has_subscriber || (metadata_publishers_.count(stream_index) &&
                          metadata_publishers_[stream_index]->get_subscription_count() > 0);
-  if (!has_subscriber) {
+  if (!has_subscriber &&
+      !shouldPublish(stream_name_[stream_index],
+                      image_publishers_[stream_index]->get_subscription_count())) {
     return;
   }
   std::shared_ptr<ob::VideoFrame> video_frame;
@@ -3704,7 +3771,8 @@ void OBCameraNode::onNewFrameCallback(const std::shared_ptr<ob::Frame> &frame,
   camera_info_publishers_[stream_index]->publish(camera_info);
   publishMetadata(frame, stream_index, camera_info.header);
   CHECK_NOTNULL(image_publishers_[stream_index]);
-  if (image_publishers_[stream_index]->get_subscription_count() == 0) {
+  if (!shouldPublish(stream_name_[stream_index],
+                      image_publishers_[stream_index]->get_subscription_count())) {
     return;
   }
   if (image.empty() || image.cols != width || image.rows != height) {

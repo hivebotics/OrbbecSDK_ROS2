@@ -26,6 +26,7 @@
 #include <utility>
 #include <vector>
 #include <atomic>
+#include <chrono>
 #include <opencv2/opencv.hpp>
 #include <sensor_msgs/msg/point_cloud2.hpp>
 #include <sensor_msgs/point_cloud2_iterator.hpp>
@@ -620,6 +621,20 @@ class OBCameraNode {
   bool enable_point_cloud_ = true;
   bool enable_colored_point_cloud_ = false;
   int point_cloud_decimation_filter_factor_ = 1;
+  enum class StreamPublishMode { Passive, Active, Adaptive };
+
+  struct StreamPublishConfig {
+    StreamPublishMode mode = StreamPublishMode::Passive;
+    double baseline_hz = 0.0;
+    int subscriber_threshold = 1;
+  };
+
+  std::string mode_config_file_;
+  std::unordered_map<std::string, StreamPublishConfig> stream_publish_config_;
+  std::unordered_map<std::string, std::chrono::steady_clock::time_point>
+      last_adaptive_publish_time_;
+  void loadModeConfig();
+  bool shouldPublish(const std::string &name, size_t subscriber_count);
   std::recursive_mutex point_cloud_mutex_;
 
   orbbec_camera_msgs::msg::DeviceInfo device_info_;
